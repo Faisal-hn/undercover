@@ -1,21 +1,19 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { App } from "./App";
-import { Refusal, claim, history, policy, stubApi, summary } from "./testing";
+import {
+  Refusal,
+  claim,
+  history,
+  policy,
+  renderAt,
+  stubApi,
+  summary,
+} from "./testing";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-function renderAt(path: string) {
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <App />
-    </MemoryRouter>,
-  );
-}
 
 it("shows the queue with counts by state", async () => {
   stubApi({
@@ -28,7 +26,9 @@ it("shows the queue with counts by state", async () => {
         decision: "approve",
         payout: 420,
       },
+      { ...summary, claim_id: "CLM-1004", status: "left_for_handler" },
     ],
+    "GET /api/dispatches/latest": null,
   });
   renderAt("/");
   const link = await screen.findByRole("link", { name: "CLM-1002" });
@@ -36,11 +36,15 @@ it("shows the queue with counts by state", async () => {
   expect(screen.getByLabelText("Waiting: 1")).toBeDefined();
   expect(screen.getByLabelText("Decided: 1")).toBeDefined();
   expect(screen.getByLabelText("In progress: 0")).toBeDefined();
+  expect(screen.getByLabelText("Left for a handler: 1")).toBeDefined();
+  const left = screen.getByRole("row", { name: /CLM-1004/ });
+  const chip = within(left).getByText("Left for a handler");
+  expect(chip.className).toBe("chip status-left_for_handler");
   const row = screen.getByRole("row", { name: /CLM-1003/ });
   expect(within(row).getByText("Approved")).toBeDefined();
   expect(within(row).getByText("$420.00")).toBeDefined();
-  expect(screen.getAllByText("$1,150.00")).toHaveLength(2);
-  expect(screen.getAllByText("Jul 20, 2026")).toHaveLength(2);
+  expect(screen.getAllByText("$1,150.00")).toHaveLength(3);
+  expect(screen.getAllByText("Jul 20, 2026")).toHaveLength(3);
 });
 
 it("shows an error when the queue can't load", async () => {
@@ -105,10 +109,19 @@ it("shows other errors loading a claim", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("Server error");
 });
 
-it("shows the agent's instructions read only", async () => {
-  stubApi({ "GET /api/instructions": { text: "# UnderCover Agent" } });
+it("shows the claim agent's instructions read only", async () => {
+  stubApi({
+    "GET /api/instructions": {
+      claim: "# Working a claim\n\n## Contents of the claims manual",
+    },
+  });
   renderAt("/instructions");
-  expect(await screen.findByText("# UnderCover Agent")).toBeDefined();
+  const claim = await screen.findByRole("region", { name: "Working a claim" });
+  expect(await within(claim).findByText(/# Working a claim/)).toBeDefined();
+  expect(screen.getAllByRole("region")).toHaveLength(1);
+  expect(
+    within(claim).getByText(/## Contents of the claims manual/),
+  ).toBeDefined();
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });

@@ -14,6 +14,7 @@
   --muted: #4b6f7b;
   --link: #0b6e8f;
   --green-text: #037a5b;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
 
   color-scheme: light;
   font-family: "Instrument Sans", system-ui, sans-serif;
@@ -80,7 +81,7 @@ p {
 }
 
 .mono {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.9em;
 }
 
@@ -174,22 +175,33 @@ p {
 }
 
 .status-decided,
-.decision-approve {
+.decision-approve,
+.run-finished,
+.score-right {
   background: var(--sea-green);
 }
 
 .status-in_progress,
-.decision-refer {
+.decision-refer,
+.run-running {
   background: var(--marigold);
 }
 
 .status-waiting_for_sign_off,
-.decision-decline {
+.decision-decline,
+.run-stopped {
   background: var(--coral);
 }
 
 .status-waiting {
   background: var(--cerulean);
+  color: #ffffff;
+}
+
+.status-left_for_handler,
+.step-failed,
+.score-miss {
+  background: var(--raspberry);
   color: #ffffff;
 }
 
@@ -213,6 +225,68 @@ p {
 
 .table-scroll {
   overflow-x: auto;
+}
+
+.dispatch {
+  margin-bottom: 20px;
+}
+
+/* A heading with its status chip beside it. */
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.title-row h1,
+.title-row h2 {
+  margin: 0;
+}
+
+.dispatch .table {
+  margin-top: 12px;
+}
+
+.stopped {
+  margin-top: 8px;
+}
+
+.facts.measures {
+  margin: 12px 0 0;
+}
+
+.facts.measures dd {
+  font-size: 1.3rem;
+}
+
+.table.scoreboard thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.table.scoreboard td:first-child {
+  min-width: 260px;
+}
+
+.copy-note {
+  margin-bottom: 4px;
+}
+
+.dispatch-summary {
+  margin-top: 4px;
+}
+
+.dispatch-summary h3 {
+  margin: 16px 0 8px;
+}
+
+.dispatch-summary ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
 }
 
 .table {
@@ -340,7 +414,7 @@ p {
 .instructions {
   margin: 0;
   white-space: pre-wrap;
-  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.82rem;
   line-height: 1.6;
 }
@@ -377,23 +451,23 @@ p {
   padding: 14px 16px;
 }
 
-.sign-off-form {
+.action-form {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 10px 12px;
-  margin-top: 12px;
+  margin: 12px 0 16px;
 }
 
-.sign-off-form label {
+.action-form label {
   display: grid;
   gap: 4px;
   font-size: 0.8rem;
   color: var(--muted);
 }
 
-.sign-off-form select,
-.sign-off-form button {
+.action-form select,
+.action-form button {
   font: inherit;
   font-size: 0.95rem;
   border-radius: 999px;
@@ -401,20 +475,26 @@ p {
   border: none;
 }
 
-.sign-off-form select {
-  background: var(--panel);
+.action-form select {
+  background: var(--inset);
   color: var(--ink);
+  min-width: 90px;
+}
+
+/* The sign-off sits on an inset box, so its choice stands out on a panel. */
+.sign-off .action-form select {
+  background: var(--panel);
   min-width: 200px;
 }
 
-.sign-off-form button {
+.action-form button {
   background: var(--sea-green);
   color: var(--midnight);
   font-weight: 600;
   cursor: pointer;
 }
 
-.sign-off-form button:disabled {
+.action-form button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -453,6 +533,18 @@ p {
   font-weight: 600;
 }
 
+.sections-read {
+  background: var(--inset);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+
+.sections-read ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .step code {
   overflow-wrap: anywhere;
 }
@@ -465,7 +557,7 @@ p {
   margin: 8px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.8rem;
 }
 

@@ -1,7 +1,14 @@
-export type Status =
-  "waiting" | "in_progress" | "waiting_for_sign_off" | "decided";
+export const statuses = [
+  "waiting",
+  "in_progress",
+  "waiting_for_sign_off",
+  "decided",
+  "left_for_handler",
+] as const;
+export type Status = (typeof statuses)[number];
 export type DecisionKind = "approve" | "decline" | "refer";
-export type StepKind = "tool_call" | "tool_result" | "message";
+export type StepKind =
+  "tool_call" | "tool_result" | "message" | "reading" | "error";
 
 export interface ClaimSummary {
   claim_id: string;
@@ -33,12 +40,15 @@ export interface Decision {
   section: string;
   reason: string;
   decided_at: string;
+  signed_off_by: string | null;
+  signed_off_at: string | null;
 }
 
 export interface Payment {
   amount: number;
   paid_at: string;
   signed_off_by: string | null;
+  signed_off_at: string | null;
 }
 
 export interface Claim {
@@ -57,6 +67,10 @@ export interface Claim {
   documents: ClaimDocument[];
   status: Status;
   thread_id: string | null;
+  attempts: number;
+  // Set on an evaluation's copy of a claim.
+  evaluation_id: string | null;
+  copy_of: string | null;
   decision: Decision | null;
   payment: Payment | null;
 }
@@ -103,6 +117,95 @@ export interface Step {
   created_at: string;
 }
 
+export type RunStatus = "running" | "finished" | "stopped";
+export type RunKind = "dispatch" | "evaluation";
+export const evaluationSets = ["evaluation", "held_out"] as const;
+export type EvaluationSet = (typeof evaluationSets)[number];
+
+export interface HeldPayout {
+  claim_id: string;
+  payout: number;
+}
+
+export interface DispatchSummary {
+  approved: number;
+  declined: number;
+  referred: number;
+  waiting_for_sign_off: HeldPayout[];
+  left_for_handler: string[];
+  // In progress or back in the queue, for the next dispatch.
+  unfinished: string[];
+}
+
+// A claim's line in the queue, with its cost and time in a run.
+export interface RunClaim extends ClaimSummary {
+  started_at: string | null;
+  seconds: number;
+  model_cost: number;
+}
+
+export interface RunDetails {
+  run_id: string;
+  number: number;
+  kind: RunKind;
+  agents: number;
+  model: string;
+  reasoning_effort: string;
+  status: RunStatus;
+  started_at: string;
+  finished_at: string | null;
+  seconds: number | null;
+  model_cost: number;
+}
+
+export interface Run extends RunDetails {
+  evaluation_set: EvaluationSet | null;
+  tiny: boolean | null;
+  summary: DispatchSummary | null;
+  claims: RunClaim[];
+}
+
+export interface Measures {
+  decision_accuracy: number;
+  accuracy: number;
+  cost_of_mistakes: number;
+  straight_through: number;
+  model_cost_per_claim: number;
+  seconds_per_claim: number;
+  run_seconds: number | null;
+}
+
+// An evaluation's copy of a claim beside the handler's decision on it.
+export interface ScoredClaim extends RunClaim {
+  copy_of: string;
+  reason: string | null;
+  handler_decision: DecisionKind;
+  handler_payout: number;
+  right: boolean;
+  mistake_cost: number;
+}
+
+export interface Evaluation extends RunDetails {
+  evaluation_set: EvaluationSet;
+  tiny: boolean;
+  size: number;
+  measures: Measures;
+}
+
+export interface ScoredEvaluation extends Evaluation {
+  claims: ScoredClaim[];
+}
+
+export interface Accepted {
+  status: "accepted";
+}
+
+export interface Instructions {
+  claim: string;
+}
+
+export const REQUEST_FAILED = "The request failed";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -115,9 +218,11 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
-    const body = (await response.json()) as { detail?: unknown };
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: unknown;
+    };
     const detail =
-      typeof body.detail === "string" ? body.detail : "The request failed";
+      typeof body.detail === "string" ? body.detail : REQUEST_FAILED;
     throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
@@ -133,6 +238,8 @@ function post<T>(path: string, body: object): Promise<T> {
 
 const claimPath = (claimId: string) =>
   `/api/claims/${encodeURIComponent(claimId)}`;
+const DISPATCHES = "/api/dispatches";
+const EVALUATIONS = "/api/evaluations";
 
 export const api = {
   listClaims: () => request<ClaimSummary[]>("/api/claims"),
@@ -145,8 +252,23 @@ export const api = {
     request<PreviousClaim[]>(
       `/api/customers/${encodeURIComponent(customerId)}/claims`,
     ),
-  getInstructions: () => request<{ text: string }>("/api/instructions"),
+  getInstructions: () => request<Instructions>("/api/instructions"),
   listHandlers: () => request<Handler[]>("/api/handlers"),
+  getLatestDispatch: () => request<Run | null>(`${DISPATCHES}/latest`),
+  startDispatch: (agents: number) => post<Accepted>(DISPATCHES, { agents }),
+  listEvaluations: () => request<Evaluation[]>(EVALUATIONS),
+  getEvaluation: (runId: string) =>
+    request<ScoredEvaluation>(`${EVALUATIONS}/${encodeURIComponent(runId)}`),
+  startEvaluation: (
+    evaluationSet: EvaluationSet,
+    tiny: boolean,
+    agents: number,
+  ) =>
+    post<Accepted>(EVALUATIONS, {
+      evaluation_set: evaluationSet,
+      tiny,
+      agents,
+    }),
   signOff: (claimId: string, handlerId: string) =>
     post<Claim>(`${claimPath(claimId)}/sign-off`, { handler_id: handlerId }),
 };

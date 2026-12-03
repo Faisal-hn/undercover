@@ -2,15 +2,24 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { App } from "./App";
 import type { Claim, Decision, Handler, Step } from "./api";
-import { Refusal, claim, history, policy, stubApi } from "./testing";
+import { time } from "./format";
+import {
+  Refusal,
+  type Routes,
+  claim,
+  history,
+  panel,
+  policy,
+  renderAt,
+  sent,
+  stubApi,
+} from "./testing";
+import { REFRESH_MS } from "./useLoad";
 
 afterEach(() => {
   cleanup();
@@ -60,7 +69,7 @@ const steps: Step[] = [
 ];
 
 function showClaim(shown: Claim, stepsShown: Step[] = []) {
-  const routes: Record<string, unknown> = {
+  const routes: Routes = {
     "GET /api/claims/CLM-1002": shown,
     "GET /api/claims/CLM-1002/steps": stepsShown,
     "GET /api/policies/POL-2002": policy,
@@ -68,20 +77,11 @@ function showClaim(shown: Claim, stepsShown: Step[] = []) {
     "GET /api/handlers": handlers,
   };
   const fetchMock = stubApi(routes);
-  render(
-    <MemoryRouter initialEntries={["/claims/CLM-1002"]}>
-      <App />
-    </MemoryRouter>,
-  );
+  renderAt("/claims/CLM-1002");
   return { routes, fetchMock };
 }
 
-async function decisionPanel() {
-  const heading = await screen.findByRole("heading", { name: "Decision" });
-  const panel = heading.closest("section");
-  if (!panel) throw new Error("The decision heading has no panel");
-  return within(panel);
-}
+const decisionPanel = () => panel("Decision");
 
 const approval: Decision = {
   decision: "approve",
@@ -89,6 +89,8 @@ const approval: Decision = {
   section: "Section 5, Baggage and Personal Effects",
   reason: "The suitcase was lost by the carrier.",
   decided_at: decidedAt,
+  signed_off_by: null,
+  signed_off_at: null,
 };
 
 const approved: Claim = {
@@ -96,7 +98,12 @@ const approved: Claim = {
   status: "decided",
   thread_id: "t-1",
   decision: approval,
-  payment: { amount: 420, paid_at: decidedAt, signed_off_by: null },
+  payment: {
+    amount: 420,
+    paid_at: decidedAt,
+    signed_off_by: null,
+    signed_off_at: null,
+  },
 };
 
 const held: Claim = {
@@ -115,6 +122,69 @@ it("says when the agent hasn't started", async () => {
   expect(await screen.findByText(/No steps yet/)).toBeDefined();
 });
 
+it("says when a claim is back in the queue after a failed attempt", async () => {
+  showClaim({ ...claim, attempts: 1 });
+  const panel = await decisionPanel();
+  expect(
+    panel.getByText("Back in the queue after a failed attempt."),
+  ).toBeDefined();
+});
+
+it("says when a claim is left for a handler", async () => {
+  showClaim({ ...claim, status: "left_for_handler", attempts: 2 });
+  const panel = await decisionPanel();
+  expect(
+    panel.getByText(
+      "The agent couldn't finish this claim in 2 attempts, so it's left for a handler.",
+    ),
+  ).toBeDefined();
+});
+
+it("shows the sections read once each, and failed attempts", async () => {
+  const read = (step_id: number, content: string): Step => ({
+    step_id,
+    thread_id: "t-1",
+    kind: "reading",
+    content,
+    created_at: decidedAt,
+  });
+  showClaim({ ...claim, attempts: 1 }, [
+    read(1, "Policy wording, section 3: Trip Delay"),
+    read(2, "Claims manual, section 10: Meals without receipts"),
+    read(3, "Policy wording, section 3: Trip Delay"),
+    {
+      step_id: 4,
+      thread_id: "t-1",
+      kind: "error",
+      content: "RuntimeError: The model timed out",
+      created_at: decidedAt,
+    },
+  ]);
+  const heading = await screen.findByRole("heading", { name: "Sections read" });
+  const list = within(heading.parentElement ?? document.body).getAllByRole(
+    "listitem",
+  );
+  expect(list.map((item) => item.textContent)).toEqual([
+    "Policy wording, section 3: Trip Delay",
+    "Claims manual, section 10: Meals without receipts",
+  ]);
+  const reading = screen.getAllByText("Read");
+  expect(reading).toHaveLength(3);
+  const failed = screen.getByText("Failed");
+  expect(failed.className).toBe("chip step-failed");
+  expect(failed.parentElement?.textContent).toBe(
+    "Failed RuntimeError: The model timed out",
+  );
+});
+
+it("lists no sections when the agent has read none", async () => {
+  showClaim(approved, steps);
+  expect(
+    await screen.findByText('get_claim(claim_id="CLM-1002")'),
+  ).toBeDefined();
+  expect(screen.queryByText("Sections read")).toBeNull();
+});
+
 it("says when the agent is working", async () => {
   showClaim({ ...claim, status: "in_progress", thread_id: "t-1" });
   const panel = await decisionPanel();
@@ -131,10 +201,24 @@ it("shows an approval and its payment", async () => {
   expect(panel.getByText(/^Paid/).textContent).toBe("Paid $420.00");
 });
 
-it("shows an approval that hasn't been paid yet", async () => {
-  showClaim({ ...approved, payment: null });
+it("says the agent will pay an approval in progress", async () => {
+  showClaim({ ...approved, status: "in_progress", payment: null });
   const panel = await decisionPanel();
-  expect(panel.getByText("Not paid yet")).toBeDefined();
+  expect(panel.getByText("Waiting for the agent to pay it.")).toBeDefined();
+});
+
+it("shows a payment with its sign-off", async () => {
+  const signOff = { signed_off_by: "Dana Whitfield", signed_off_at: decidedAt };
+  showClaim({
+    ...held,
+    status: "decided",
+    decision: { ...approval, payout: 1350, ...signOff },
+    payment: { amount: 1350, paid_at: decidedAt, ...signOff },
+  });
+  const panel = await decisionPanel();
+  expect(panel.getByText(/^Paid/).textContent).toBe(
+    `Paid $1,350.00, signed off by Dana Whitfield at ${time(decidedAt)}`,
+  );
 });
 
 it("shows a decline without a payout", async () => {
@@ -171,12 +255,12 @@ it("shows new steps and the decision as the agent works", async () => {
   expect(await screen.findByText(/No steps yet/)).toBeDefined();
 
   routes["GET /api/claims/CLM-1002/steps"] = steps.slice(0, 1);
-  await act(() => vi.advanceTimersByTimeAsync(2000));
+  await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
   expect(screen.getByText('get_claim(claim_id="CLM-1002")')).toBeDefined();
 
   routes["GET /api/claims/CLM-1002"] = approved;
   routes["GET /api/claims/CLM-1002/steps"] = steps;
-  await act(() => vi.advanceTimersByTimeAsync(2000));
+  await act(() => vi.advanceTimersByTimeAsync(REFRESH_MS));
   expect(screen.getByText("Approved and paid.")).toBeDefined();
   expect(screen.getAllByText("Decided").length).toBeGreaterThan(0);
 });
@@ -186,7 +270,9 @@ it("lets a handler sign off a held payment", async () => {
   const panel = await decisionPanel();
   expect(panel.getByText(/waits for a handler's sign-off/)).toBeDefined();
   const button = panel.getByRole("button", { name: "Sign off" });
-  expect(button).toHaveProperty("disabled", true);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button);
+  expect(sent(fetchMock, "POST /api/claims/CLM-1002/sign-off")).toEqual([]);
 
   const select = panel.getByRole("combobox", { name: "Handler" });
   expect(await within(select).findByText("Dana Whitfield")).toBeDefined();
@@ -194,11 +280,12 @@ it("lets a handler sign off a held payment", async () => {
 
   const signedOff: Claim = {
     ...held,
-    status: "decided",
-    payment: {
-      amount: 1350,
-      paid_at: decidedAt,
+    status: "in_progress",
+    decision: {
+      ...approval,
+      payout: 1350,
       signed_off_by: "Dana Whitfield",
+      signed_off_at: decidedAt,
     },
   };
   routes["POST /api/claims/CLM-1002/sign-off"] = signedOff;
@@ -206,15 +293,13 @@ it("lets a handler sign off a held payment", async () => {
   routes["GET /api/claims/CLM-1002"] = signedOff;
   fireEvent.click(button);
 
-  const payment = await panel.findByText(/signed off by Dana Whitfield/);
-  expect(payment.textContent).toBe(
-    "Paid $1,350.00, signed off by Dana Whitfield",
+  const waiting = await panel.findByText(/Signed off by Dana Whitfield/);
+  expect(waiting.textContent).toBe(
+    `Signed off by Dana Whitfield at ${time(decidedAt)}. Waiting for the agent to pay it.`,
   );
-  const [, init] = fetchMock.mock.calls.find(
-    ([path, request]) =>
-      path === "/api/claims/CLM-1002/sign-off" && request?.method === "POST",
-  ) ?? [undefined, undefined];
-  expect(init?.body).toBe(JSON.stringify({ handler_id: "HND-01" }));
+  expect(sent(fetchMock, "POST /api/claims/CLM-1002/sign-off")).toEqual([
+    { handler_id: "HND-01" },
+  ]);
 });
 
 it("shows why a sign-off was refused", async () => {

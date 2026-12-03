@@ -1,24 +1,37 @@
-import type { Claim } from "../api";
+import type { Claim, Payment } from "../api";
 import { money, time } from "../format";
 import { DecisionChip } from "./Chips";
 import { SignOffForm } from "./SignOffForm";
+
+type SignOff = Pick<Payment, "signed_off_by" | "signed_off_at">;
+
+function whoAndWhen({ signed_off_by, signed_off_at }: SignOff): string | null {
+  return signed_off_by && signed_off_at
+    ? `${signed_off_by} at ${time(signed_off_at)}`
+    : null;
+}
+
+function progress(claim: Claim): string {
+  if (claim.status === "in_progress")
+    return "The agent is working on this claim.";
+  if (claim.status === "left_for_handler")
+    return `The agent couldn't finish this claim in ${String(claim.attempts)} attempts, so it's left for a handler.`;
+  if (claim.attempts > 0) return "Back in the queue after a failed attempt.";
+  return "The agent hasn't started on this claim.";
+}
 
 export function DecisionPanel({
   claim,
   onSignedOff,
 }: Readonly<{ claim: Claim; onSignedOff: () => void }>) {
   const { decision, payment } = claim;
+  const signedOff = decision && whoAndWhen(decision);
+  const paidSignedOff = payment && whoAndWhen(payment);
 
   return (
     <section className="panel" aria-labelledby="decision-title">
       <h2 id="decision-title">Decision</h2>
-      {!decision && (
-        <p className="muted">
-          {claim.status === "in_progress"
-            ? "The agent is working on this claim."
-            : "The agent hasn't started on this claim."}
-        </p>
-      )}
+      {!decision && <p className="muted">{progress(claim)}</p>}
       {decision && (
         <>
           <div className="decision-line">
@@ -35,22 +48,49 @@ export function DecisionPanel({
       {payment && (
         <p className="payment">
           Paid <span className="mono">{money(payment.amount)}</span>
-          {payment.signed_off_by && `, signed off by ${payment.signed_off_by}`}
+          {paidSignedOff && `, signed off by ${paidSignedOff}`}
         </p>
       )}
       {decision?.decision === "approve" &&
         !payment &&
-        claim.status === "decided" && <p className="payment">Not paid yet</p>}
-      {decision && claim.status === "waiting_for_sign_off" && (
-        <div className="sign-off">
-          <p>
-            The payment of{" "}
-            <span className="mono">{money(decision.payout)}</span> is over the
-            approval limit and waits for a handler's sign-off.
+        claim.status === "in_progress" && (
+          <p className="payment">
+            {signedOff && `Signed off by ${signedOff}. `}
+            Waiting for the agent to pay it.
           </p>
-          <SignOffForm claimId={claim.claim_id} onSignedOff={onSignedOff} />
-        </div>
+        )}
+      {decision && claim.status === "waiting_for_sign_off" && (
+        <HeldPayment
+          claim={claim}
+          payout={decision.payout}
+          onSignedOff={onSignedOff}
+        />
       )}
     </section>
+  );
+}
+
+// A payment over the limit, which waits for a handler's sign-off, unless the
+// claim is an evaluation's copy, which nobody can sign off.
+function HeldPayment({
+  claim,
+  payout,
+  onSignedOff,
+}: Readonly<{ claim: Claim; payout: number; onSignedOff: () => void }>) {
+  if (claim.evaluation_id)
+    return (
+      <p className="payment">
+        Held for sign-off. In an evaluation this counts as finished, and a copy
+        can't be signed off.
+      </p>
+    );
+  return (
+    <div className="sign-off">
+      <p>
+        The payment of <span className="mono">{money(payout)}</span> is over the
+        approval limit and waits for a handler's sign-off.
+      </p>
+      <SignOffForm claimId={claim.claim_id} onSignedOff={onSignedOff} />
+    </div>
   );
 }

@@ -1,4 +1,7 @@
+import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
+import { App } from "./App";
 import type { Claim, ClaimSummary, Policy, PreviousClaim } from "./api";
 
 // Stands in for the backend: answers "METHOD /path" with the JSON given, or
@@ -29,6 +32,30 @@ export function stubApi(routes: Routes) {
   return fetchMock;
 }
 
+// The bodies of the requests sent to "METHOD /path", in order.
+export function sent(fetchMock: ReturnType<typeof stubApi>, route: string) {
+  return fetchMock.mock.calls
+    .filter(([path, init]) => `${init?.method ?? "GET"} ${path}` === route)
+    .map(([, init]) =>
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as unknown)
+        : undefined,
+    );
+}
+
+export function renderAt(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+// Finds the panel headed by the given heading, to look inside it.
+export async function panel(heading: string) {
+  return within(await screen.findByRole("region", { name: heading }));
+}
+
 export const claim: Claim = {
   claim_id: "CLM-1002",
   policy_id: "POL-2002",
@@ -54,6 +81,9 @@ export const claim: Claim = {
   ],
   status: "waiting",
   thread_id: null,
+  attempts: 0,
+  evaluation_id: null,
+  copy_of: null,
   decision: null,
   payment: null,
 };
